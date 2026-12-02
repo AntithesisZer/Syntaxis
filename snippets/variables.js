@@ -11,7 +11,9 @@ export default {
     "${ENV_MATRIX}":   "(?:matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix)",
     "${ENV_CASES}":    "(?:cases|cases\\*|dcases|dcases\\*|rcases|rcases\\*|drcases|drcases\\*)",
     "${ENV_GATHMULT}": "(?:gather|gather\\*|gathered|multline|multline\\*|multlined|split)",
-    "${ENV_OTHER}":    "(?:equation|array)",
+    // array 有独立模板；aligned/gathered 也可用在行内。
+    "${ENV_OTHER}":        "(?:equation)",
+    "${ENV_INLINE_EXTRA}": "(?:aligned|gathered)",
 
     "${THEOREM_ENVIRONMENT}": "(?:axiom|theorem|proposition|corollary|definition|example)",
     "${THEOREM_ENV}":         "(?:axm|thm|prp|cor|def|exm)",

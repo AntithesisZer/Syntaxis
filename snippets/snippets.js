@@ -24,10 +24,6 @@ const TALL_MACROS = [
     "sum", "prod", "coprod", "bigvee", "bigwedge", "bigcup", "bigcap",
     "bigsqcup", "biguplus", "bigodot", "bigoplus", "bigotimes",
     "int", "oint", "iint", "iiint", "iiiint", "idotsint",
-    // 分式
-    "frac", "dfrac", "tfrac", "cfrac", "genfrac",
-    // 二项式
-    "binom", "dbinom", "tbinom",
     // 根号
     "sqrt",
     // 其他运算符
@@ -43,15 +39,22 @@ const TALL_ENVIRONMENTS = [
 
 const MAX_NESTING_DEPTH = 3;
 
+const RIGHT_DELIMITER_SIZES = {
+    bgr: "\\bigr",
+    bgrr: "\\Bigr",
+    bggr: "\\biggr",
+    bggrr: "\\Biggr",
+};
+
 function escapeRegex(str) {
     if (!str) return "";
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function buildTallAlternation() {
-    const macroPart = TALL_MACROS.length
-        ? `\\\\(?:${TALL_MACROS.map(escapeRegex).join("|")})(?![a-zA-Z])`
-        : "";
+    // 分式和二项式与模板共享变量，变量由插件替换。
+    const macroAlternatives = [...TALL_MACROS.map(escapeRegex), "${FRACTION}", "${BINOMIAL}"];
+    const macroPart = `\\\\(?:${macroAlternatives.join("|")})(?![a-zA-Z])`;
     const envPart = TALL_ENVIRONMENTS.length
         ? `\\\\begin\\{(?:${TALL_ENVIRONMENTS.map(escapeRegex).join("|")})\\*?\\}`
         : "";
@@ -132,12 +135,13 @@ NAMED_DELIMITERS.forEach(({ left, right }) => {
     const closePat = escapeRegex(right);
     const contentGroup = buildTallBalancedGroup(openPat, closePat);
 
+    // 原样保留定界符之间的内容，不剥离或重新包裹花括号。
     const trigger =
-        `(?<!\\\\left\\s*)${openPat}\\s*\\{?\\s*(${contentGroup})\\s*\\}?\\s*(?<!\\\\right\\s*)${closePat}`;
+        `(?<!\\\\left\\s*)${openPat}(${contentGroup})(?<!\\\\right\\s*)${closePat}`;
 
     generatedSnippets.push({
         trigger,
-        replacement: `\\left${left}{[[0]]}\\right${right}`,
+        replacement: `\\left${left} [[0]] \\right${right}`,
         options: "rmA",
         description: `Auto-enlarge named delimiter ${left}${right}`,
     });
@@ -190,7 +194,7 @@ export default [
     { trigger: "tiny",       replacement: "{\\tiny $0}$1",         options: "mA" }, // tiny font
     { trigger: "scriptsz",   replacement: "{\\scriptsize $0}$1",   options: "mA" }, // very small font
     // { trigger: "footnotesz", replacement: "{\\footnotesize $0}$1", options: "mA" }, // quite small font
-    { trigger: "small",      replacement: "{\\small $0}$1",        options: "mA" }, // small font
+    { trigger: "smallsz",    replacement: "{\\small $0}$1",        options: "mA" }, // 不抢占 smallmatrixbeg
     { trigger: "normalsz",   replacement: "{\\normalsize $0}$1",   options: "mA" }, // normal font
     { trigger: "large",      replacement: "{\\large $0}$1",        options: "mA" }, // large font
     { trigger: "Large",      replacement: "{\\Large $0}$1",        options: "mA" }, // larger font
@@ -282,34 +286,20 @@ export default [
 
     
     // Mathematical Constants
-    { trigger: "pi", replacement: "\\pi", options: "mA" },
+    // 保留 2pi，避开手写的 \pi、@pi 和单词结尾的 pi。
+    { trigger: /(?<![A-Za-z\\@])pi/, replacement: "\\pi", options: "rmA" },
 
     
-    // Tall Delimiters
+    // 固定尺寸定界符优先于普通括号配对（如 bgr[）。
     {
-        trigger: "(bgr|bgrr|bggr|bggrr)(${DELIM_CHARACTER})",
+        trigger: "(?<![A-Za-z\\\\])(" + Object.keys(RIGHT_DELIMITER_SIZES).join("|") + ")(${DELIM_CHARACTER}|${DELIM_COMMAND})",
         replacement: (match) => {
-            const sizeMap = {
-                "bgr": "\\bigr",
-                "bgrr": "\\Bigr",
-                "bggr": "\\biggr",
-                "bggrr": "\\Biggr"
-            };
-            return `${sizeMap[match[1]]}{${match[2]}}$0`;
+            const token = match[2];
+            const delimiter = /^[A-Za-z{}]/.test(token) ? "\\" + token : token;
+            return `${RIGHT_DELIMITER_SIZES[match[1]]}{${delimiter}}$0`;
         },
-        options: "rmA"
-    }, {
-        trigger: "(bgr|bgrr|bggr|bggrr)(${DELIM_COMMAND})",
-        replacement: (match) => {
-            const sizeMap = {
-                "bgr": "\\bigr",
-                "bgrr": "\\Bigr",
-                "bggr": "\\biggr",
-                "bggrr": "\\Biggr"
-            };
-            return `${sizeMap[match[1]]}{\\${match[2]}}$0`;
-        },
-        options: "rmA"
+        options: "rmA",
+        priority: 1,
     },
 
 
@@ -325,18 +315,17 @@ export default [
         options: "rm"
     },
 
-    // Fractions
-    { trigger: "frac",    replacement: "\\frac{$0}{$1}$2",                        options: "m" },
-    { trigger: "dfrac",   replacement: "\\dfrac{$0}{$1}$2",                       options: "m" },
-    { trigger: "tfrac",   replacement: "\\tfrac{$0}{$1}$2",                       options: "m" },
-    { trigger: "cfrac",   replacement: "\\cfrac[$2]{$0}{$1}$3",                   options: "m" },
-    { trigger: "genfrac", replacement: "\\genfrac{$4}{$5}{$3}{${2:0}}{$0}{$1}$6", options: "m" },
-
-    // Binomials
+    // Fractions and binomials share the common two-argument template.
     {
-        trigger: "(${BINOMIAL})",
-        replacement: (match) => `\\${match[1]}{$0}{$1}$2`,
-        options: "rm"
+        trigger: "(?<![A-Za-z\\\\])(${FRACTION}|${BINOMIAL})",
+        replacement: (match) => {
+            switch (match[1]) {
+                case "cfrac": return "\\cfrac[$2]{$0}{$1}$3";
+                case "genfrac": return "\\genfrac{$4}{$5}{$3}{${2:0}}{$0}{$1}$6";
+                default: return `\\${match[1]}{$0}{$1}$2`;
+            }
+        },
+        options: "rm",
     },
 
     // Calculus
@@ -346,9 +335,9 @@ export default [
         options: "m",
     },
     {
-        trigger: "int",
+        trigger: /(?<![A-Za-z\\*])int/,
         replacement: "\\int{$0}\\dd{$1}$2",
-        options: "m",
+        options: "rm",
     },
 
     // Square Roots
@@ -387,12 +376,12 @@ export default [
 	{trigger: "*diag", replacement: "\\operatorname{diag}$0", options: "mA"},
 	{trigger: "diag", replacement: "\\operatorname{diag}\\qty($0)$1", options: "mA"},
 
-    // row, col, Row, Col, Null
+    // row, col, Row, Col, Nul
     {
         trigger: "(?<![A-Za-z\\\\])\\*(row|col|Row|Col|Nul)",
         replacement: (match) => `\\operatorname{${match[1]}}`,
         options: "rmA",
-        description: "裸算子：*row / *col / *Row / *Col / *Null"
+        description: "裸算子：*row / *col / *Row / *Col / *Nul"
     }, {
         trigger: "(?<![A-Za-z\\\\*])(?<!\\\\(?:operatorname|mathrm|mathbf|text)\\{)(row|col)",
         replacement: (match) => `\\operatorname{${match[1]}}_{$0}\\qty($1)$2`,
@@ -419,15 +408,20 @@ export default [
         options: "rm"
     },
 
-    // ENVs
+    // ENVs：块公式与行内公式使用互斥的模式。
     {
-        trigger: "(${ENV_ALIGN}|${ENV_MATRIX}|${ENV_CASES}|${ENV_GATHMULT}|${ENV_OTHER})beg",
+        trigger: "(?<![A-Za-z\\\\])(${ENV_ALIGN}|${ENV_MATRIX}|${ENV_CASES}|${ENV_GATHMULT}|${ENV_OTHER})beg",
         replacement: (match) => `\\begin{${match[1]}}\n$0\n\\end{${match[1]}}`,
-        options: "rMA"
+        options: "rMA",
     }, {
-        trigger: "(${ENV_ALIGN}|${ENV_MATRIX}|${ENV_CASES}|${ENV_GATHMULT}|${ENV_OTHER})beg",
+        trigger: "(?<![A-Za-z\\\\])(${ENV_MATRIX}|${ENV_CASES}|${ENV_INLINE_EXTRA})beg",
         replacement: (match) => `\\begin{${match[1]}}$0\\end{${match[1]}}`,
-        options: "rmA"
+        options: "rnA",
+    }, {
+        trigger: /(?<![A-Za-z\\])arraybeg/,
+        replacement: "\\begin{array}{${0:cc}}\n$1\n\\end{array}$2",
+        options: "rMA",
+        description: "array：先填列格式，再填表格内容",
     },
 
 
@@ -492,8 +486,9 @@ export default [
     // Binary Operators
     { trigger: "+-",   replacement: "\\pm",       options: "mA" },
     { trigger: "-+",   replacement: "\\mp",       options: "mA" },
-    { trigger: "xx",   replacement: "\\times",    options: "mA" },
-    { trigger: "**",   replacement: "\\cdot",     options: "mA" },
+    // oxx / o** 保留为 Tab 展开，不被短触发词抢占。
+    { trigger: /(?<!o)xx/,    replacement: "\\times", options: "rmA" },
+    { trigger: /(?<!o)\*\*/, replacement: "\\cdot",  options: "rmA" },
     { trigger: "o+",   replacement: "\\oplus",    options: "m"  },
     { trigger: "oxx",  replacement: "\\otimes",   options: "m"  },
     { trigger: "o**",  replacement: "\\odot",     options: "m"  },
@@ -507,7 +502,7 @@ export default [
     // Operators without upper or lower limits
     // Trigonometry
     {
-        trigger: /(?<!\\)(arcsin|sin|arccos|cos|arctan|tan|csc|sec|cot)/,
+        trigger: /(?<![A-Za-z\\])(arcsin|sin|arccos|cos|arctan|tan|csc|sec|cot)/,
         replacement: "\\[[0]]",
         options: "rmA"
     }, {
@@ -519,14 +514,14 @@ export default [
         replacement: "\\[[0]] [[1]]",
         options: "rmA",
     }, {
-        trigger: /(arccsc|arcsec|arccot)/,
+        trigger: /(?<![A-Za-z\\])(arccsc|arcsec|arccot)/,
         replacement: "\\operatorname{[[0]]}$0",
-        options: "mA",
+        options: "rmA",
         priority: 1
     },
     // Logarithm
     {
-        trigger: /(?<!\\)(log|ln|lg|lb)/,
+        trigger: /(?<![A-Za-z\\])(log|ln|lg|lb)/,
         replacement: "\\[[0]]",
         options: "rmA"
     }, {
@@ -536,7 +531,7 @@ export default [
     },
     // Other
     {
-        trigger: /(?<!\\)(exp|dim|ker|hom|deg)/,
+        trigger: /(?<![A-Za-z\\])(exp|dim|ker|hom|deg)/,
         replacement: "\\[[0]]",
         options: "rmA"
     },
@@ -548,7 +543,7 @@ export default [
         options: "rm"
     },
     {
-        trigger: "(?<![a-zA-Z\\\\])lim",
+        trigger: "(?<![a-zA-Z\\\\*])lim",
         replacement: "\\lim_{{$0}\\to{$1}}$2",
         options: "rmA"
     },
@@ -562,19 +557,19 @@ export default [
     },
 
 
-    // physics
+    // Obsidian 已加载 physics：优先使用其定界符和微分宏。
     {
-        trigger: /(?<!\\)(abs|norm|order)/,
+        trigger: /(?<![A-Za-z\\])(abs|norm|order)/,
         replacement: "\\[[0]]{$0}$1",
         options: "rmA"
     },
     {
-        trigger: /(?<!\\)(comm|acomm|pb)/,
+        trigger: /(?<![A-Za-z\\])(acomm|comm|pb)/,
         replacement: "\\[[0]]{$0}{$1}$2",
         options: "rmA"
     },
     {
-        trigger: /(?<!\\)(eval)/,
+        trigger: /(?<![A-Za-z\\])(eval)/,
         replacement: "\\[[0]]{$0}_{$1}^{$2}$3",
         options: "rmA"
     },
@@ -684,100 +679,5 @@ export default [
         options: "rt"
     },
 
-
-
-    // // TikZJax
-    // {
-    //     trigger: "tikzpicture",
-    //     replacement: [
-    //         "```tikz",
-    //         "\\begin{document}",
-    //         "\\begin{tikzpicture}[>=stealth, scale=1.2]",
-    //         "",
-    //         "\t\\definecolor{curveblue}{HTML}{2A6F97}   % 1. 经典蓝 (原 themeblue，默认主曲线)",
-    //         "\t\\definecolor{curveorange}{HTML}{D96B27} % 2. 暖赤橙 (互补色，对比最明显)",
-    //         "\t\\definecolor{curveteal}{HTML}{0D9488}   % 3. 墨青色 (冷色调延伸)",
-    //         "\t\\definecolor{curvered}{HTML}{9E2A2B}    % 4. 绯红色 (高亮/重点强调曲线)",
-    //         "\t\\definecolor{curvegreen}{HTML}{386641}  % 5. 苔绿色 (自然稳重)",
-    //         "\t\\definecolor{curvepurple}{HTML}{5E548E} % 6. 暮紫色 (优雅暗色调)",
-    //         "\t\\definecolor{curveyellow}{HTML}{B47200} % 7. 赭黄色 (高亮度差异曲线)",
-    //         "\t\\definecolor{curverust}{HTML}{9C4A2F}   % 8. 赭石棕 (复古暖暗色)",
-    //         "",
-    //         "\t\\definecolor{themeslate}{HTML}{475569} % 坐标系",
-    //         "\t\\definecolor{themegrid}{HTML}{E2E8F0}  % 网格",
-    //         "\t\\definecolor{themefill}{HTML}{E6EEF5}  % 填充",
-    //         "\t\\definecolor{themebkg}{HTML}{F4F6F8}   % 文字背景填充",
-    //         "",
-    //         "\t% 网格",
-    //         "\t% \\draw[step=1cm, color=themegrid, thin] (-3.5,-3.5) grid (3.5,3.5);",
-    //         "\t% x轴",
-    //         "\t\\draw[->, color=themeslate, thick] (-3.8,0) -- (3.8,0) node[right, font=\\small] {$x$};",
-    //         "\t% y轴",
-    //         "\t\\draw[->, color=themeslate, thick] (0,-3.8) -- (0,3.8) node[above, font=\\small] {$y$};",
-    //         "\t% 原点",
-    //         "\t\\node[color=themeslate, below left, font=\\scriptsize] at (0,0) {${0}}; ",
-    //         "",
-    //         "\t$0",
-    //         "",
-    //         "\t% x轴刻度",
-    //         "\t% \\foreach \\x in {-1,1}",
-    //         "\t% \\draw[color=themeslate] (\\x,2pt) -- (\\x,-2pt) node[below, font=\\scriptsize] {$\\x$};",
-    //         "\t% y轴刻度",
-    //         "\t% \\foreach \\y in {-1,1}",
-    //         "\t% \\draw[color=themeslate] (2pt,\\y) -- (-2pt,\\y) node[left, font=\\scriptsize] {$\\y$};",
-    //         "",
-    //         "\\end{tikzpicture}",
-    //         "\\end{document}",
-    //         "```",
-    //         "$1"
-    //     ].join("\n"),
-    //     options: "t"
-    // }, {
-    //     trigger: "pgfplots",
-    //     replacement: [
-    //         "```tikz",
-    //         "\\usepackage{pgfplots}%\\pgfplotsset{compat=1.18}",
-    //         "\\begin{document}",
-    //         "\\begin{tikzpicture}[>=stealth, scale=1.2]",
-    //         "",
-    //         "\t\\definecolor{curveblue}{HTML}{2A6F97}   % 1. 经典蓝 (原 themeblue，默认主曲线)",
-    //         "\t\\definecolor{curveorange}{HTML}{D96B27} % 2. 暖赤橙 (互补色，对比最明显)",
-    //         "\t\\definecolor{curveteal}{HTML}{0D9488}   % 3. 墨青色 (冷色调延伸)",
-    //         "\t\\definecolor{curvered}{HTML}{9E2A2B}    % 4. 绯红色 (高亮/重点强调曲线)",
-    //         "\t\\definecolor{curvegreen}{HTML}{386641}  % 5. 苔绿色 (自然稳重)",
-    //         "\t\\definecolor{curvepurple}{HTML}{5E548E} % 6. 暮紫色 (优雅暗色调)",
-    //         "\t\\definecolor{curveyellow}{HTML}{B47200} % 7. 赭黄色 (高亮度差异曲线)",
-    //         "\t\\definecolor{curverust}{HTML}{9C4A2F}   % 8. 赭石棕 (复古暖暗色)",
-    //         "",
-    //         "\t\\definecolor{themeslate}{HTML}{475569} % 坐标系",
-    //         "\t\\definecolor{themegrid}{HTML}{E2E8F0}  % 网格",
-    //         "\t\\definecolor{themefill}{HTML}{E6EEF5}  % 填充",
-    //         "\t\\definecolor{themebkg}{HTML}{F4F6F8}   % 文字背景填充",
-    //         "",
-    //         "\t% 网格",
-    //         "\t% \\draw[step=1cm, color=themegrid, thin] (-3.5,-3.5) grid (3.5,3.5);",
-    //         "\t% x轴",
-    //         "\t\\draw[->, color=themeslate, thick] (-3.8,0) -- (3.8,0) node[right, font=\\small] {$x$};",
-    //         "\t% y轴",
-    //         "\t\\draw[->, color=themeslate, thick] (0,-3.8) -- (0,3.8) node[above, font=\\small] {$y$};",
-    //         "\t% 原点",
-    //         "\t\\node[color=themeslate, below left, font=\\scriptsize] at (0,0) {${0}}; ",
-    //         "",
-    //         "\t$0",
-    //         "",
-    //         "\t% x轴刻度",
-    //         "\t% \\foreach \\x in {-1,1}",
-    //         "\t% \\draw[color=themeslate] (\\x,2pt) -- (\\x,-2pt) node[below, font=\\scriptsize] {$\\x$};",
-    //         "\t% y轴刻度",
-    //         "\t% \\foreach \\y in {-1,1}",
-    //         "\t% \\draw[color=themeslate] (2pt,\\y) -- (-2pt,\\y) node[left, font=\\scriptsize] {$\\y$};",
-    //         "",
-    //         "\\end{tikzpicture}",
-    //         "\\end{document}",
-    //         "```",
-    //         "$1"
-    //     ].join("\n"),
-    //     options: "t",
-    // },
-
+    
 ]
