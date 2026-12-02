@@ -29,7 +29,7 @@
   "taboutEnabled": true,
   "taboutExitEquationOnlyOnEOL": true,
   "taboutTrigger": "Tab",
-  "autoEnlargeBrackets": true,
+  "autoEnlargeBrackets": false,
   "autoEnlargeBracketsSpace": false,
   "wordDelimiters": "., +-\\n\t:;!?\\/{}[]()=~$'\"|`<>*^%#@&",
   "autofractionExcludedEnvs": "[\n\t\t[\"^{\", \"}\"],\n\t\t[\"\\\\pu{\", \"}\"]\n\t]",

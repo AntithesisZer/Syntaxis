@@ -38,6 +38,8 @@ const TALL_ENVIRONMENTS = [
 ];
 
 const MAX_NESTING_DEPTH = 3;
+// 不重写已经由尺寸命令或 physics 宏处理的外层定界符。
+const SIZED_DELIMITER_PREFIX = String.raw`(?<!\\(?:left|right|middle|(?:[pbBv]?qty|quantity|absolutevalue|abs|norm|order|eval|evaluated)\*?)\s*)(?<!\\[bB]igg?[lmr]?\s*(?:\{\s*)?)`;
 
 const RIGHT_DELIMITER_SIZES = {
     bgr: "\\bigr",
@@ -91,6 +93,8 @@ BASIC_DELIMITERS.forEach(({ trigger, openText, closeText }) => {
 
     generatedSnippets.push({
         trigger: safeTrigger,
+        // 第一个 { 已配对时，只替换紧随光标的那一个旧 }。
+        ...(trigger === "{{" ? { triggerAfter: /\}?/ } : {}),
         replacement: `${openText}$0${closeText}$1`,
         options: "rmA",
         description: `Auto-expand delimiter ${trigger}`,
@@ -114,37 +118,106 @@ BASIC_DELIMITERS.forEach(({ openText, closeText, enlargeable }) => {
     basicEnlargeTargets.set(`${openText}|||${closeText}`, { openText, closeText });
 });
 
+function delimiterToken(text) {
+    if (text.length === 1) return String.raw`(?<!\\)` + escapeRegex(text);
+    return escapeRegex(text) + (/^\\[A-Za-z]+$/.test(text) ? "(?![A-Za-z])" : "");
+}
+
+function sizedDelimiterReplacement(left, right) {
+    switch (left) {
+        case "(":       return "\\qty([[0]])";
+        case "[":       return "\\qty[[[0]]]";
+        case "\\{":
+        case "\\lbrace": return "\\qty{[[0]]}";
+        case "\\lbrack": return "\\qty[{[[0]]}]";
+        case "\\lvert":  return "\\abs{[[0]]}";
+        case "\\lVert":  return "\\norm{[[0]]}";
+        // 内容原样保留；命令边界由 delimiterToken 检查，不额外插入空格。
+        default:        return `\\left${left}[[0]]\\right${right}`;
+    }
+}
+
+function addEnlargeRules(left, right, grouped = false) {
+    const openPat = delimiterToken(left);
+    const closePat = delimiterToken(right);
+    const contentGroup = buildTallBalancedGroup(openPat, closePat);
+    const start = `${SIZED_DELIMITER_PREFIX}${openPat}(${contentGroup})${SIZED_DELIMITER_PREFIX}`;
+    const replacement = sizedDelimiterReplacement(left, right);
+    const rightIsCommand = /^\\[A-Za-z]+$/.test(right);
+    const compactClose = right === ")" || right === "]";
+
+    generatedSnippets.push({
+        trigger: start + closePat,
+        // 手打 ) / ] 时复用已有右括号；命令型右界符不得只是光标两侧拼出的命令前缀。
+        ...(compactClose ? { triggerAfter: `(?:${escapeRegex(right)})?` }
+            : rightIsCommand ? { triggerAfter: /(?![A-Za-z])/ } : {}),
+        replacement,
+        options: "rmA",
+        description: `Auto-enlarge delimiter ${left}${right}`,
+    }, {
+        // 按 Tab 跳出已有右括号时，在同一次展开中替换完整定界符对。
+        trigger: start,
+        triggerAfter: closePat,
+        replacement,
+        options: "rm",
+        priority: 2,
+        description: `Enlarge delimiter on Tab ${left}${right}`,
+    });
+
+    if (grouped) {
+        // 命名模板的光标在内容分组内，因此右侧是 } 加命令型定界符。
+        generatedSnippets.push({
+            trigger: `${SIZED_DELIMITER_PREFIX}${openPat}\\s*\\{(${contentGroup})`,
+            triggerAfter: `\\}\\s*${SIZED_DELIMITER_PREFIX}${closePat}`,
+            replacement: replacement.replace("[[0]]", () => "{[[0]]}"),
+            options: "rm",
+            priority: 2,
+            description: `Enlarge grouped named delimiter ${left}${right} on Tab`,
+        });
+    }
+}
+
+const TALL_TEMPLATE_TRIGGER = "(?<![A-Za-z\\\\])(${FRACTION}|${BINOMIAL})";
+
+function tallTemplate(name) {
+    switch (name) {
+        case "cfrac": return ["\\cfrac[$2]{$0}{$1}", "$3"];
+        case "genfrac": return ["\\genfrac{$4}{$5}{$3}{${2:0}}{$0}{$1}", "$6"];
+        default: return [`\\${name}{$0}{$1}`, "$2"];
+    }
+}
+
+function addTallTemplateRule(left, right, grouped = false) {
+    // 同一次 Tab 同时插入模板和尺寸宏：展开前只有 frac，尚没有 \frac 可供放大规则匹配。
+    const openPat = delimiterToken(left);
+    const closePat = delimiterToken(right);
+    const prefix = buildBalancedContent(openPat, closePat, MAX_NESTING_DEPTH);
+    const notOptionalArg = left === "[" ? String.raw`(?<!\\[A-Za-z]+\*?\s*)` : "";
+    const wrapper = sizedDelimiterReplacement(left, right);
+    const groupOpen = grouped ? "\\s*\\{" : "";
+    const groupClose = grouped ? "\\}\\s*" : "";
+    generatedSnippets.push({
+        trigger: `${SIZED_DELIMITER_PREFIX}${notOptionalArg}${openPat}${groupOpen}(${prefix})${TALL_TEMPLATE_TRIGGER}`,
+        triggerAfter: `\\s*${groupClose}${SIZED_DELIMITER_PREFIX}${closePat}`,
+        replacement: (match) => {
+            const [body, exit] = tallTemplate(match[2]);
+            const content = match[1] + body;
+            return wrapper.replace("[[0]]", () => grouped ? `{${content}}` : content) + exit;
+        },
+        options: "rm",
+        priority: 3,
+        description: `Expand fraction or binomial and size ${left}${right} on Tab`,
+    });
+}
+
 basicEnlargeTargets.forEach(({ openText, closeText }) => {
-    const openPat = escapeRegex(openText);
-    const closePat = escapeRegex(closeText);
-    const contentGroup = buildTallBalancedGroup(openPat, closePat);
-
-    const trigger =
-        `(?<!\\\\left\\s*)${openPat}\\s*(${contentGroup})\\s*(?<!\\\\right\\s*)${closePat}`;
-
-    generatedSnippets.push({
-        trigger,
-        replacement: `\\left${openText} [[0]] \\right${closeText}`,
-        options: "rmA",
-        description: `Auto-enlarge basic delimiter ${openText}${closeText}`,
-    });
+    addEnlargeRules(openText, closeText);
+    addTallTemplateRule(openText, closeText);
 });
-
 NAMED_DELIMITERS.forEach(({ left, right }) => {
-    const openPat = escapeRegex(left);
-    const closePat = escapeRegex(right);
-    const contentGroup = buildTallBalancedGroup(openPat, closePat);
-
-    // 原样保留定界符之间的内容，不剥离或重新包裹花括号。
-    const trigger =
-        `(?<!\\\\left\\s*)${openPat}(${contentGroup})(?<!\\\\right\\s*)${closePat}`;
-
-    generatedSnippets.push({
-        trigger,
-        replacement: `\\left${left} [[0]] \\right${right}`,
-        options: "rmA",
-        description: `Auto-enlarge named delimiter ${left}${right}`,
-    });
+    addEnlargeRules(left, right, true);
+    addTallTemplateRule(left, right, true);
+    addTallTemplateRule(left, right);
 });
 
 
@@ -290,11 +363,11 @@ export default [
     { trigger: /(?<![A-Za-z\\@])pi/, replacement: "\\pi", options: "rmA" },
 
     
-    // 固定尺寸定界符优先于普通括号配对（如 bgr[）。
+    // 字符直接跟在尺寸键后（bgr[）；命令用分号分隔（bgrr;rangle），避开 :r 等希腊字母键。
     {
-        trigger: "(?<![A-Za-z\\\\])(" + Object.keys(RIGHT_DELIMITER_SIZES).join("|") + ")(${DELIM_CHARACTER}|${DELIM_COMMAND})",
+        trigger: "(?<![A-Za-z\\\\])(" + Object.keys(RIGHT_DELIMITER_SIZES).join("|") + ")(?:(${DELIM_CHARACTER})|;(${DELIM_COMMAND}))",
         replacement: (match) => {
-            const token = match[2];
+            const token = match[2] || match[3];
             const delimiter = /^[A-Za-z{}]/.test(token) ? "\\" + token : token;
             return `${RIGHT_DELIMITER_SIZES[match[1]]}{${delimiter}}$0`;
         },
@@ -315,16 +388,10 @@ export default [
         options: "rm"
     },
 
-    // Fractions and binomials share the common two-argument template.
+    // Fractions and binomials without a surrounding delimiter (or already sized).
     {
-        trigger: "(?<![A-Za-z\\\\])(${FRACTION}|${BINOMIAL})",
-        replacement: (match) => {
-            switch (match[1]) {
-                case "cfrac": return "\\cfrac[$2]{$0}{$1}$3";
-                case "genfrac": return "\\genfrac{$4}{$5}{$3}{${2:0}}{$0}{$1}$6";
-                default: return `\\${match[1]}{$0}{$1}$2`;
-            }
-        },
+        trigger: TALL_TEMPLATE_TRIGGER,
+        replacement: (match) => tallTemplate(match[1]).join(""),
         options: "rm",
     },
 
@@ -521,7 +588,7 @@ export default [
     },
     // Logarithm
     {
-        trigger: /(?<![A-Za-z\\])(log|ln|lg|lb)/,
+        trigger: /(?<![A-Za-z\\])(?<!\b(?:bgrr?|bggrr?);)(log|ln|lg|lb)/,
         replacement: "\\[[0]]",
         options: "rmA"
     }, {
