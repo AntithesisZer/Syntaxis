@@ -11,5 +11,6 @@
     "header-style-over-theme",
     "hide-math-booster-equation-number",
     "compact-lists"
-  ]
+  ],
+  "showRibbon": true
 }
