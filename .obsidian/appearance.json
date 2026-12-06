@@ -10,7 +10,8 @@
     "hide-qed",
     "header-style-over-theme",
     "hide-math-booster-equation-number",
-    "compact-lists"
+    "compact-lists",
+    "compact-math"
   ],
   "showRibbon": true
 }
