@@ -445,10 +445,10 @@ export default [
 
     // row, col, Row, Col, Nul
     {
-        trigger: "(?<![A-Za-z\\\\])\\*(row|col|Row|Col|Nul)",
+        trigger: "(?<![A-Za-z\\\\])\\*(row|col)",
         replacement: (match) => `\\operatorname{${match[1]}}`,
         options: "rmA",
-        description: "裸算子：*row / *col / *Row / *Col / *Nul"
+        description: "裸算子：*row / *col"
     }, {
         trigger: "(?<![A-Za-z\\\\*])(?<!\\\\(?:operatorname|mathrm|mathbf|text)\\{)(row|col)",
         replacement: (match) => `\\operatorname{${match[1]}}_{$0}\\qty($1)$2`,
@@ -456,9 +456,9 @@ export default [
         description: "矩阵行/列元素：带下标与括号"
     }, {
         trigger: "(?<![A-Za-z\\\\*])(?<!\\\\(?:operatorname|mathrm|mathbf|text)\\{)(Row|Col|Nul)",
-        replacement: (match) => `\\operatorname{${match[1]}}\\qty($0)$1`,
+        replacement: (match) => `\\operatorname{${match[1]}}`,
         options: "rmA",
-        description: "行空间/列空间/零空间：带括号"
+        description: "行空间/列空间/零空间：裸算子"
     },
 
     // Domain, Image, Range

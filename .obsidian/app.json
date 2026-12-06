@@ -18,5 +18,7 @@
   },
   "autoPairMarkdown": false,
   "promptDelete": false,
-  "autoPairBrackets": true
+  "autoPairBrackets": true,
+  "readableLineLength": true,
+  "showInlineTitle": true
 }
